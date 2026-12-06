@@ -7,6 +7,7 @@ Redmine never needs to reach the printer, or the shop's network: the agent only 
 * **Finds the printer by itself** on the network (Bonjour/mDNS, which Brother printers announce), and again if its address changes. Or give it the address with `PRINTER`.
 * **Checks the printer** before each label and every minute (cover open, no labels, wrong roll), and tells Redmine, which shows it on the Label printers page and in the print dialog.
 * **Draws the label** the same way as the print dialog's preview: the lines stacked in the biggest bold letters that fit, on a label only as long as the text needs.
+* **Prints pictures** too, e.g. [redmine_qbo_purchase_requests](https://github.com/rickbarrette/redmine_qbo_purchase_requests)' shelf labels with a QR code: a black and white PNG 696 dots wide (the roll's width at 300 dpi), printed as it is, across the roll, as long as the picture is tall.
 * Keeps one connection to Redmine open, so Redmine's name is looked up once instead of on every poll.
 
 ## Running it
@@ -34,7 +35,7 @@ docker compose up -d
 docker compose logs -f
 ```
 
-The image is on Docker Hub ([barrettefab/redmine-qbo-label-agent](https://hub.docker.com/r/barrettefab/redmine-qbo-label-agent)), so nothing is built on the shop's computer. It runs on PCs and on Raspberry Pis (64-bit or 32-bit Raspberry Pi OS, e.g. a Pi 3). To pin a version instead of `latest`, use its tag, e.g. `barrettefab/redmine-qbo-label-agent:2026.11.4`.
+The image is on Docker Hub ([barrettefab/redmine-qbo-label-agent](https://hub.docker.com/r/barrettefab/redmine-qbo-label-agent)), so nothing is built on the shop's computer. It runs on PCs and on Raspberry Pis (64-bit or 32-bit Raspberry Pi OS, e.g. a Pi 3). To pin a version instead of `latest`, use its tag, e.g. `barrettefab/redmine-qbo-label-agent:2026.12.0`.
 
 The log says which printer it found (`Found QL-820NWB at 192.168.0.100:9100`) and each label it prints.
 

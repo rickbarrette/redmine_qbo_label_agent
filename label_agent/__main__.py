@@ -27,7 +27,7 @@ import requests
 from PIL import Image
 
 from . import __version__
-from .label import render
+from .label import HEIGHT, render
 from .printer import Printer, PrinterError, PrinterUnreachable, discover, parse_address
 from .redmine import Redmine, Unauthorized
 from .star import CUTS, StarPrinter
@@ -120,12 +120,14 @@ class Agent:
     # Print jobs
 
     def job_image(self, job):
-        """What a job prints: a picture as it came (receipt printers), or a label drawn from its lines"""
+        """What a job prints: a picture as it came, or a label drawn from its lines (label printers). A picture for
+        a label printer is as wide as the roll (696 dots) and printed the way it's drawn, across the roll."""
         if job.get('image'):
-            if not self.star:
-                raise PrinterError('Pictures print on a receipt printer, and this is a label printer')
             log.info('Printing picture %s (x%s)', job['id'], job.get('copies', 1))
-            return Image.open(io.BytesIO(base64.b64decode(job['image'])))
+            image = Image.open(io.BytesIO(base64.b64decode(job['image'])))
+            if not self.star and image.width != HEIGHT:
+                raise PrinterError(f'Pictures for a label printer are {HEIGHT} dots wide, not {image.width}')
+            return image
         if self.star:
             raise PrinterError('Labels print on a label printer, and this is a receipt printer')
         lines = job.get('lines') or []

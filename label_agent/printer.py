@@ -9,6 +9,8 @@ from brother_ql.conversion import convert
 from brother_ql.raster import BrotherQLRaster
 from brother_ql.reader import interpret_response
 
+from .label import HEIGHT
+
 log = logging.getLogger(__name__)
 
 PORT = 9100
@@ -144,8 +146,10 @@ class Printer:
     def raster(self, images):
         qlr = BrotherQLRaster(self.model)
         qlr.exception_on_warning = True
-        # Images are drawn the way the label is read (length x 696), so turn them for the printer
-        return convert(qlr=qlr, images=images, label=self.label, rotate='90', threshold=70, dither=False,
+        # Labels are drawn the way they're read (length x 696), so turn them for the printer; pictures as wide as the
+        # roll (696 x length, e.g. shelf labels) are printed as they are
+        rotate = '0' if images and images[0].width == HEIGHT else '90'
+        return convert(qlr=qlr, images=images, label=self.label, rotate=rotate, threshold=70, dither=False,
                        compress=False, red=False, dpi_600=False, hq=True, cut=True)
 
     def print(self, images, timeout=30.0):

@@ -55,3 +55,14 @@ def test_printer_error_while_printing(fake_printer):
 def test_unreachable_printer():
     with pytest.raises(PrinterUnreachable):
         Printer('127.0.0.1', 1).status()
+
+
+def test_roll_wide_pictures_are_not_turned(monkeypatch):
+    from PIL import Image
+    import label_agent.printer as printer_module
+    seen = []
+    real = printer_module.convert
+    monkeypatch.setattr(printer_module, 'convert', lambda **kw: seen.append(kw['rotate']) or real(**kw))
+    Printer('127.0.0.1').raster([Image.new('1', (696, 300), 1)])
+    Printer('127.0.0.1').raster([label()])
+    assert seen == ['0', '90']

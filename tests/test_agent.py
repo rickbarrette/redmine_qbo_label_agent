@@ -93,3 +93,26 @@ def test_wrong_token_keeps_running_without_printing():
     run_agent(agent, lambda: False, seconds=1)
     redmine.close()
     assert redmine.jobs and not redmine.results
+
+
+def picture_job(job_id, width, height=300):
+    import base64
+    import io
+    from PIL import Image
+    data = io.BytesIO()
+    Image.new('1', (width, height), 1).save(data, 'PNG')
+    return {'id': job_id, 'image': base64.b64encode(data.getvalue()).decode(), 'copies': 1}
+
+
+def test_prints_roll_wide_pictures_on_a_label_printer(fake_printer):
+    printer = fake_printer()
+    redmine = FakeRedmine([picture_job(9, 696), picture_job(10, 576)])
+    agent = Agent({'REDMINE_URL': redmine.url, 'AGENT_TOKEN': 'qbl_test',
+                   'PRINTER': f'tcp://127.0.0.1:{printer.port}'})
+    run_agent(agent, lambda: len(redmine.results) == 2)
+    redmine.close()
+
+    assert redmine.results[9] == {'status': 'printed'}
+    # A receipt-wide picture doesn't fit the roll
+    assert redmine.results[10]['status'] == 'failed'
+    assert '696 dots wide' in redmine.results[10]['error']

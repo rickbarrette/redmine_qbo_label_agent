@@ -215,14 +215,14 @@ def test_agent_prints_pictures_on_a_star(fake_star):
     assert redmine.polls[0]['agent']['printer_status'] == 'Ready'
 
 
-def test_label_printers_refuse_pictures(fake_printer):
+def test_label_printers_refuse_receipt_pictures(fake_printer):
     printer = fake_printer()
     redmine = FakeRedmine([{'id': 5, 'image': png_base64(picture()), 'copies': 1}])
     agent = Agent({'REDMINE_URL': redmine.url, 'AGENT_TOKEN': 'qbl_test',
                    'PRINTER': f'tcp://127.0.0.1:{printer.port}'})
     run_agent(agent, lambda: 5 in redmine.results)
     redmine.close()
-    assert 'receipt printer' in redmine.results[5]['error']
+    assert '696 dots wide' in redmine.results[5]['error']
 
 
 def test_star_needs_an_address_and_a_known_cut():
