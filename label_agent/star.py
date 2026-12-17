@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 PORT = 9100
 WIDTH = 576                 # dots across the paper (72mm print area)
 ROW_BYTES = WIDTH // 8
+DOTS_PER_MM = 203 / 25.4    # 8 dots per mm, along the paper too
 
 ESC = b'\x1b'
 STATUS_REQUEST = ESC + b'\x06\x01'
@@ -64,6 +65,8 @@ def parse_status(data):
         'unrecoverable': bool(data[3] & 0x20),
         'too_hot': bool(data[3] & 0x40),
         'paper_empty': bool(data[5] & 0x08),
+        # Only printers with a near-end sensor set it (the TSP100III doesn't seem to have one)
+        'paper_low': bool(data[5] & 0x04),
         'etb_counter': None,
     }
     if len(data) >= 8:
@@ -82,6 +85,15 @@ def errors(status):
     if status['offline'] and not found:
         found.append('Offline')
     return found
+
+
+def paper_state(status):
+    """'out' when the roll ran out, 'low' when the near-end sensor says so, 'ok', or 'unknown' without a status"""
+    if not status:
+        return 'unknown'
+    if status['paper_empty']:
+        return 'out'
+    return 'low' if status.get('paper_low') else 'ok'
 
 
 def describe_status(status):
@@ -125,6 +137,8 @@ class StarPrinter:
         self.host = host
         self.port = port
         self.cut = cut
+        # The roll, from the last status the printer sent: 'ok', 'low', 'out' or 'unknown'
+        self.paper = 'unknown'
 
     @property
     def address(self):
@@ -194,7 +208,15 @@ class StarPrinter:
             return self._latest_status(sock, timeout)
 
     def check(self):
-        return describe_status(self.status())
+        status = self.status()
+        self.paper = paper_state(status)
+        return describe_status(status)
+
+    @staticmethod
+    def paper_used(images):
+        """The paper the pictures take (mm, rounded: their length, not the feed to the cutter) and how many pieces
+        they are cut into"""
+        return round(sum(image.height for image in images) / DOTS_PER_MM), len(images)
 
     def print(self, images, timeout=30.0):
         """Prints the pictures, each cut off. Checks the printer first; then, when it answers status requests,
@@ -202,6 +224,7 @@ class StarPrinter:
         instructions = raster(images, self.cut) + ETB
         with self._connect() as sock:
             before = self._latest_status(sock, 3.0)
+            self.paper = paper_state(before)
             if errors(before):
                 raise PrinterError(describe_status(before))
             log.debug('Printer status before printing: %s', describe_status(before))
@@ -225,6 +248,7 @@ class StarPrinter:
                         break
                     continue
                 if errors(status):
+                    self.paper = paper_state(status)
                     raise PrinterError(describe_status(status))
                 if status['etb_counter'] != before['etb_counter']:
                     return 'printed'

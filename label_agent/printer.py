@@ -6,6 +6,7 @@ import threading
 import time
 
 from brother_ql.conversion import convert
+from brother_ql.labels import ALL_LABELS, FormFactor
 from brother_ql.raster import BrotherQLRaster
 from brother_ql.reader import interpret_response
 
@@ -18,6 +19,11 @@ PORT = 9100
 SERVICE_TYPES = ['_pdl-datastream._tcp.local.', '_printer._tcp.local.', '_ipp._tcp.local.']
 STATUS_REQUEST = b'\x00' * 200 + b'\x1b\x40' + b'\x1b\x69\x53'   # invalidate, initialize, status request
 STATUS_LENGTH = 32
+DPI = 300
+# Errors that mean the roll ran out or is missing (brother_ql's wording)
+PAPER_ERRORS = ('No media', 'End of media', 'Replace media', 'Media cannot be fed')
+# Die-cut labels are counted with the gap after them (mm)
+DIE_CUT_GAP_MM = 3
 
 
 class PrinterError(Exception):
@@ -80,6 +86,19 @@ def discover(model, timeout=5.0):
     return sorted(found.values(), key=lambda printer: (model not in printer[0].upper(), printer[1]))
 
 
+def paper_state(status):
+    """'out' when the roll ran out or is missing, 'ok' when it's in, 'unknown' when the printer didn't say"""
+    if not status:
+        return 'unknown'
+    if status.get('media_type') == 'No media' or any(str(e).startswith(PAPER_ERRORS) for e in status['errors']):
+        return 'out'
+    return 'ok'
+
+
+def dots_to_mm(dots, dpi=DPI):
+    return dots * 25.4 / dpi
+
+
 def describe_status(status):
     """A short description of a status response, e.g. 'Ready, 62mm continuous'"""
     if not status:
@@ -98,6 +117,8 @@ class Printer:
     def __init__(self, host, port=PORT, model='QL-820NWB', label='62'):
         self.host = host
         self.port = port
+        # The roll, from the last status the printer sent: 'ok', 'out' or 'unknown'
+        self.paper = 'unknown'
         self.model = model
         self.label = label
 
@@ -113,7 +134,20 @@ class Printer:
 
     def check(self):
         """A short description of the printer's status, e.g. 'Ready, 62mm continuous'"""
-        return describe_status(self.status())
+        status = self.status()
+        self.paper = paper_state(status)
+        return describe_status(status)
+
+    def paper_used(self, images):
+        """The paper the images take on the roll (mm, rounded) and how many pieces they are cut into. A continuous
+        roll feeds a margin before and after each label; a die-cut roll uses one label each, with its gap."""
+        spec = next((label for label in ALL_LABELS if label.identifier == self.label), None)
+        if spec and spec.form_factor in (FormFactor.DIE_CUT, FormFactor.ROUND_DIE_CUT):
+            return round(len(images) * (spec.tape_size[1] + DIE_CUT_GAP_MM)), len(images)
+        margin = dots_to_mm(2 * spec.feed_margin) if spec else 0
+        rotate = images and images[0].width == HEIGHT
+        mm = sum(dots_to_mm(image.height if rotate else image.width) + margin for image in images)
+        return round(mm), len(images)
 
     @staticmethod
     def _read_status(sock, timeout):
@@ -159,6 +193,7 @@ class Printer:
         with self._connect() as sock:
             sock.sendall(STATUS_REQUEST)
             before = self._read_status(sock, 3.0)
+            self.paper = paper_state(before)
             if before and before['errors']:
                 raise PrinterError(describe_status(before))
             log.debug('Printer status before printing: %s', describe_status(before))
@@ -179,6 +214,7 @@ class Printer:
                     break
                 log.debug('Printer: %s / %s %s', status['status_type'], status['phase_type'], status['errors'])
                 if status['errors'] or status['status_type'] == 'Error occurred':
+                    self.paper = paper_state(status)
                     raise PrinterError(describe_status(status))
                 if status['status_type'] == 'Printing completed':
                     printed += 1

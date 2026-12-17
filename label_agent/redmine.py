@@ -38,8 +38,12 @@ class Redmine:
         data = self._post('/label_agent/poll', {'agent': agent} if agent else {})
         return data.get('job'), float(data.get('poll_seconds') or 2)
 
-    def report(self, job_id, printed, error=None):
+    def report(self, job_id, printed, error=None, paper_mm=None, pieces=None):
+        """A job's result, with the paper it used (mm) and the pieces it was cut into when it printed"""
         payload = {'status': 'printed' if printed else 'failed'}
         if error:
             payload['error'] = str(error)[:1000]
+        if paper_mm is not None:
+            payload['paper_mm'] = int(paper_mm)
+            payload['pieces'] = int(pieces or 0)
         return self._post(f'/label_agent/jobs/{int(job_id)}/result', payload)

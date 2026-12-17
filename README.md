@@ -6,6 +6,7 @@ Redmine never needs to reach the printer, or the shop's network: the agent only 
 
 * **Finds the printer by itself** on the network (Bonjour/mDNS, which Brother printers announce), and again if its address changes. Or give it the address with `PRINTER`.
 * **Checks the printer** before each label and every minute (cover open, no labels, wrong roll), and tells Redmine, which shows it on the Label printers page and in the print dialog.
+* **Counts the paper** (2026.12.1): tells Redmine whether paper is in, low (Star printers with a near-end sensor) or out, checking every 10 seconds while it's out so the new roll is seen soon after it goes in, and how much paper each job used (a label's length plus the roll's feed margins; a receipt's length). Redmine counts the rolls from that (redmine_qbo_labels 2026.12.3: Administration » Label printers » Paper usage).
 * **Draws the label** the same way as the print dialog's preview: the lines stacked in the biggest bold letters that fit, on a label only as long as the text needs.
 * **Prints pictures** too, e.g. [redmine_qbo_purchase_requests](https://github.com/rickbarrette/redmine_qbo_purchase_requests)' shelf labels with a QR code: a black and white PNG 696 dots wide (the roll's width at 300 dpi), printed as it is, across the roll, as long as the picture is tall.
 * Keeps one connection to Redmine open, so Redmine's name is looked up once instead of on every poll.

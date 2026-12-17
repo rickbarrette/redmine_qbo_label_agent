@@ -14,7 +14,7 @@ from label_agent.printer import PrinterError
 from .test_agent import FakeRedmine, run_agent
 
 
-def star_status(cover_open=False, paper_empty=False, cutter_error=False, offline=False, etb=0):
+def star_status(cover_open=False, paper_empty=False, cutter_error=False, offline=False, etb=0, paper_low=False):
     """A TSP100IIILAN's status as it sends it over Ethernet: 9 bytes (header 1 = 0x23), header 2's bit 7 set,
     then a two-byte length of extra data (none)"""
     data = bytearray(9)
@@ -22,7 +22,7 @@ def star_status(cover_open=False, paper_empty=False, cutter_error=False, offline
     data[1] = 0x86
     data[2] = (0x20 if cover_open else 0) | (0x08 if offline or cover_open or paper_empty else 0)
     data[3] = 0x08 if cutter_error else 0
-    data[5] = 0x08 if paper_empty else 0
+    data[5] = (0x08 if paper_empty else 0) | (0x04 if paper_low else 0)
     data[7] = ((etb & 0x07) << 1) | ((etb & 0x18) << 2)
     return bytes(data) + b'\x00\x00'
 
@@ -151,6 +151,18 @@ def test_parse_status():
     assert star.describe_status(None) == 'Connected'
 
 
+def test_paper_state():
+    assert star.paper_state(star.parse_status(star_status())) == 'ok'
+    assert star.paper_state(star.parse_status(star_status(paper_empty=True))) == 'out'
+    assert star.paper_state(star.parse_status(star_status(paper_low=True))) == 'low'
+    assert star.paper_state(star.parse_status(star_status(cover_open=True))) == 'ok'
+    assert star.paper_state(None) == 'unknown'
+
+
+def test_paper_used():
+    assert star.StarPrinter.paper_used([picture(height=800)] * 3) == (300, 3)
+
+
 def test_raster_prints_rows_and_cuts():
     data = star.raster([picture()], cut='full')
     assert data.startswith(b'\x1b*rR\x1b*rA')
@@ -170,7 +182,9 @@ def test_narrow_pictures_are_centered():
 
 def test_status_check(fake_star):
     printer = fake_star(paper_empty=True)
-    assert star.StarPrinter('127.0.0.1', printer.port).check() == 'Error: Out of paper'
+    receipt = star.StarPrinter('127.0.0.1', printer.port)
+    assert receipt.check() == 'Error: Out of paper'
+    assert receipt.paper == 'out'
     quiet = fake_star(answers_status=False)
     assert star.StarPrinter('127.0.0.1', quiet.port).check() == 'Connected'
 
@@ -208,7 +222,7 @@ def test_agent_prints_pictures_on_a_star(fake_star):
     run_agent(agent, lambda: len(redmine.results) == 2)
     redmine.close()
 
-    assert redmine.results[3] == {'status': 'printed'}
+    assert redmine.results[3] == {'status': 'printed', 'paper_mm': 10, 'pieces': 2}  # 2 x 40 dots at 8 per mm
     assert redmine.results[4]['status'] == 'failed'
     assert 'receipt printer' in redmine.results[4]['error']
     assert redmine.polls[0]['agent']['printer_model'] == 'TSP143IIILAN'

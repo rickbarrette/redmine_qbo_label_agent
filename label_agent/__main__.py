@@ -35,6 +35,7 @@ from .star import CUTS, StarPrinter
 log = logging.getLogger('label_agent')
 
 STATUS_EVERY = 60       # seconds between printer status checks (and reports to Redmine)
+PAPER_OUT_STATUS_EVERY = 10   # ... while it's out of paper, to see the new roll go in soon after
 DISCOVER_EVERY = 30     # seconds between network searches while the printer isn't found
 MAX_BACKOFF = 60        # seconds, when Redmine can't be reached
 
@@ -55,6 +56,8 @@ class Agent:
         self.printer = None
         self.found_model = None
         self.printer_status = 'Not found on the network yet'
+        # The roll: 'ok', 'low' (Star near-end sensor), 'out', or 'unknown' when the printer doesn't say
+        self.paper = 'unknown'
         self.reported = None
         self.next_status_at = 0.0
         self.next_discover_at = 0.0
@@ -100,6 +103,7 @@ class Agent:
             return
         try:
             self.printer_status = printer.check()
+            self.paper = printer.paper
         except PrinterUnreachable as error:
             log.warning('%s', error)
             self.printer_status = 'Not reachable'
@@ -115,6 +119,7 @@ class Agent:
             'printer_model': self.found_model or self.model,
             'printer_address': printer.address if printer else '',
             'printer_status': self.printer_status,
+            'paper': self.paper,
         }
 
     # Print jobs
@@ -135,6 +140,7 @@ class Agent:
         return render(lines, job.get('min_length_mm', 25.4), job.get('max_length_mm', 101.6))
 
     def print_job(self, job):
+        printer = None
         try:
             image = self.job_image(job)
             copies = max(1, min(int(job.get('copies') or 1), 10))
@@ -153,15 +159,22 @@ class Agent:
                 outcome = printer.print([image] * copies)
             log.info('Job %s %s', job['id'], outcome)
             self.printer_status = 'Ready'
-            self.send_result(job['id'], True)
+            self.paper = printer.paper
+            paper_mm, pieces = printer.paper_used([image] * copies)
+            self.send_result(job['id'], True, paper_mm=paper_mm, pieces=pieces)
         except Exception as error:
             log.error('Job %s failed: %s', job['id'], error)
+            if printer is not None and printer.paper == 'out':
+                # The roll ran out: say so on the next poll, and watch for the new one
+                self.paper = 'out'
+                self.printer_status = f'Error: {error}'
+                self.next_status_at = time.monotonic() + PAPER_OUT_STATUS_EVERY
             self.send_result(job['id'], False, error)
 
-    def send_result(self, job_id, printed, error=None):
+    def send_result(self, job_id, printed, error=None, paper_mm=None, pieces=None):
         for attempt in range(5):
             try:
-                self.redmine.report(job_id, printed, error)
+                self.redmine.report(job_id, printed, error, paper_mm=paper_mm, pieces=pieces)
                 return
             except Unauthorized:
                 raise
@@ -179,8 +192,8 @@ class Agent:
         while self.running:
             now = time.monotonic()
             if now >= self.next_status_at:
-                self.next_status_at = now + STATUS_EVERY
                 self.check_printer()
+                self.next_status_at = now + (PAPER_OUT_STATUS_EVERY if self.paper == 'out' else STATUS_EVERY)
                 self.reported = None  # report every minute even without changes
 
             info = self.agent_info()

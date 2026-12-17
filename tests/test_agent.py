@@ -69,11 +69,16 @@ def test_prints_jobs_and_reports_back(fake_printer):
     run_agent(agent, lambda: len(redmine.results) == 2)
     redmine.close()
 
-    assert redmine.results[7] == {'status': 'printed'}
+    # The paper it used: the label's length plus the roll's feed margins, one piece
+    assert redmine.results[7]['status'] == 'printed'
+    assert redmine.results[7]['pieces'] == 1
+    assert 30 < redmine.results[7]['paper_mm'] < 110
     assert redmine.results[8]['status'] == 'failed'
-    # The first poll tells Redmine about the printer
+    assert 'paper_mm' not in redmine.results[8]
+    # The first poll tells Redmine about the printer and its roll
     assert redmine.polls[0]['agent']['printer_address'] == f'127.0.0.1:{printer.port}'
     assert redmine.polls[0]['agent']['printer_status'] == 'Ready, 62mm continuous'
+    assert redmine.polls[0]['agent']['paper'] == 'ok'
     # ... and later polls don't repeat it
     assert 'agent' not in redmine.polls[-1]
 
@@ -112,7 +117,38 @@ def test_prints_roll_wide_pictures_on_a_label_printer(fake_printer):
     run_agent(agent, lambda: len(redmine.results) == 2)
     redmine.close()
 
-    assert redmine.results[9] == {'status': 'printed'}
+    assert redmine.results[9] == {'status': 'printed', 'paper_mm': 31, 'pieces': 1}  # 300 dots + 2 x 35 margin
     # A receipt-wide picture doesn't fit the roll
     assert redmine.results[10]['status'] == 'failed'
     assert '696 dots wide' in redmine.results[10]['error']
+
+
+def test_out_of_paper_is_reported_and_watched_more_often(fake_printer):
+    from tests.conftest import status_bytes
+    import label_agent.__main__ as main
+    printer = fake_printer(status=status_bytes(errors1=0x01, media=0x00))  # no media
+    redmine = FakeRedmine([{'id': 11, 'lines': ['SMITH', 'W1'], 'copies': 1}])
+    agent = Agent({'REDMINE_URL': redmine.url, 'AGENT_TOKEN': 'qbl_test',
+                   'PRINTER': f'tcp://127.0.0.1:{printer.port}'})
+    run_agent(agent, lambda: 11 in redmine.results)
+    redmine.close()
+
+    assert redmine.polls[0]['agent']['paper'] == 'out'
+    assert redmine.results[11]['status'] == 'failed'
+    assert 'paper_mm' not in redmine.results[11]
+    assert agent.paper == 'out'
+    # While it's out, the next status check comes sooner than the usual minute
+    import time
+    assert agent.next_status_at - time.monotonic() <= main.PAPER_OUT_STATUS_EVERY
+
+
+def test_paper_in_again_after_running_out(fake_printer):
+    from tests.conftest import status_bytes
+    printer = fake_printer(status=status_bytes(errors1=0x01, media=0x00))
+    agent = Agent({'REDMINE_URL': 'http://127.0.0.1:1', 'AGENT_TOKEN': 'qbl_test',
+                   'PRINTER': f'tcp://127.0.0.1:{printer.port}'})
+    agent.check_printer()
+    assert agent.agent_info()['paper'] == 'out'
+    printer.status = status_bytes()
+    agent.check_printer()
+    assert agent.agent_info()['paper'] == 'ok'

@@ -1,7 +1,8 @@
 import pytest
 
 from label_agent.label import render
-from label_agent.printer import (Printer, PrinterError, PrinterUnreachable, describe_status, parse_address)
+from label_agent.printer import (Printer, PrinterError, PrinterUnreachable, describe_status, paper_state,
+                                 parse_address)
 from tests.conftest import status_bytes
 
 
@@ -41,9 +42,39 @@ def test_printer_without_network_status_is_sent(fake_printer):
 
 def test_printer_error_before_printing(fake_printer):
     printer = fake_printer(status=status_bytes(errors1=0x01))  # no media
+    brother = Printer('127.0.0.1', printer.port)
     with pytest.raises(PrinterError) as error:
-        Printer('127.0.0.1', printer.port).print([label()], timeout=3)
+        brother.print([label()], timeout=3)
     assert 'Error' in str(error.value)
+    assert brother.paper == 'out'
+
+
+def test_paper_state(fake_printer):
+    from brother_ql.reader import interpret_response
+    assert paper_state(interpret_response(status_bytes())) == 'ok'
+    assert paper_state(interpret_response(status_bytes(errors1=0x01))) == 'out'          # no media when printing
+    assert paper_state(interpret_response(status_bytes(errors2=0x40))) == 'out'          # media can't be fed (end)
+    assert paper_state(interpret_response(status_bytes(width=0, media=0x00))) == 'out'   # no roll in
+    assert paper_state(interpret_response(status_bytes(errors2=0x10))) == 'ok'           # cover open: still a roll
+    assert paper_state(None) == 'unknown'
+    printer = fake_printer(status=status_bytes(errors1=0x01))
+    brother = Printer('127.0.0.1', printer.port)
+    brother.check()
+    assert brother.paper == 'out'
+
+
+def test_paper_used_on_a_continuous_roll():
+    from PIL import Image
+    printer = Printer('127.0.0.1')
+    # A label is drawn along the roll (its width is its length); the roll feeds 35 dots before and after each
+    assert printer.paper_used([Image.new('1', (600, 696), 1)] * 3) == (round(3 * (600 + 70) * 25.4 / 300), 3)
+    # A roll-wide picture is as long as it is tall
+    assert printer.paper_used([Image.new('1', (696, 1200), 1)]) == (round(1270 * 25.4 / 300), 1)
+
+
+def test_paper_used_on_die_cut_labels():
+    from PIL import Image
+    assert Printer('127.0.0.1', label='29x90').paper_used([Image.new('1', (306, 991), 1)] * 2) == (186, 2)
 
 
 def test_printer_error_while_printing(fake_printer):
