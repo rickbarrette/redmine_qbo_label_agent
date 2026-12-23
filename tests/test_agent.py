@@ -100,6 +100,39 @@ def test_wrong_token_keeps_running_without_printing():
     assert redmine.jobs and not redmine.results
 
 
+def test_rejected_token_waits_longer_each_time(tmp_path, monkeypatch):
+    import label_agent.__main__ as main
+    marker = tmp_path / 'rejected'
+    monkeypatch.setattr(main, 'REJECTED_FILE', str(marker))
+    agent = Agent({'REDMINE_URL': 'http://127.0.0.1:1', 'AGENT_TOKEN': 'qbl_test', 'PRINTER': 'tcp://127.0.0.1:1'})
+    assert [agent.token_rejected() for _ in range(6)] == [60, 120, 240, 480, 900, 900]
+    assert marker.exists()
+    agent.token_accepted()
+    assert not marker.exists()
+    assert agent.token_rejected() == 60
+
+
+def test_recovers_when_the_token_is_accepted_again(tmp_path, monkeypatch):
+    import label_agent.__main__ as main
+    from label_agent.redmine import Unauthorized
+    marker = tmp_path / 'rejected'
+    monkeypatch.setattr(main, 'REJECTED_FILE', str(marker))
+    monkeypatch.setattr(main, 'REJECTED_WAIT', 0.1)
+    agent = Agent({'REDMINE_URL': 'http://127.0.0.1:1', 'AGENT_TOKEN': 'qbl_test', 'PRINTER': 'tcp://127.0.0.1:1'})
+    seen = []
+
+    def poll(_info):
+        seen.append(marker.exists())
+        if len(seen) <= 2:
+            raise Unauthorized('Redmine rejected the agent token')
+        return None, 0.05
+
+    monkeypatch.setattr(agent.redmine, 'poll', poll)
+    run_agent(agent, lambda: len(seen) >= 4)
+    assert seen[:4] == [False, True, True, False]
+    assert agent.rejections == 0
+
+
 def picture_job(job_id, width, height=300):
     import base64
     import io

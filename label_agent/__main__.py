@@ -38,6 +38,10 @@ STATUS_EVERY = 60       # seconds between printer status checks (and reports to 
 PAPER_OUT_STATUS_EVERY = 10   # ... while it's out of paper, to see the new roll go in soon after
 DISCOVER_EVERY = 30     # seconds between network searches while the printer isn't found
 MAX_BACKOFF = 60        # seconds, when Redmine can't be reached
+REJECTED_WAIT = 60      # seconds after a rejected token, doubled each time (a server may ban an address that
+MAX_REJECTED_WAIT = 900 # keeps being refused, and the whole shop shares one). Restarting the agent tries at once
+# There while Redmine rejects the token, for whatever watches the container (print kits' heartbeat)
+REJECTED_FILE = '/tmp/label-agent-token-rejected'
 
 
 class Agent:
@@ -61,6 +65,7 @@ class Agent:
         self.reported = None
         self.next_status_at = 0.0
         self.next_discover_at = 0.0
+        self.rejections = 0
         self.running = True
 
     # Printer
@@ -183,9 +188,28 @@ class Agent:
                 time.sleep(2 * (attempt + 1))
         log.error('Gave up telling Redmine about label %s', job_id)
 
+    # A rejected token
+
+    def token_rejected(self):
+        """Counts a rejection and returns how long to wait before trying again: 1, 2, 4, 8, then 15 minutes"""
+        self.rejections += 1
+        try:
+            open(REJECTED_FILE, 'w').close()
+        except OSError as error:
+            log.debug("Can't write %s: %s", REJECTED_FILE, error)
+        return min(MAX_REJECTED_WAIT, REJECTED_WAIT * 2 ** min(self.rejections - 1, 10))
+
+    def token_accepted(self):
+        self.rejections = 0
+        try:
+            os.remove(REJECTED_FILE)
+        except OSError:
+            pass  # usually not there
+
     # Main loop
 
     def run(self):
+        self.token_accepted()  # a restart starts over
         log.info('Print agent %s for %s (%s)', __version__, self.redmine.url, self.model)
         wait = 2.0
         failures = 0
@@ -200,6 +224,9 @@ class Agent:
             try:
                 job, wait = self.redmine.poll(info if info != self.reported else None)
                 self.reported = info
+                if self.rejections:
+                    log.info('Redmine accepts the token again')
+                    self.token_accepted()
                 if failures:
                     log.info('Reaching Redmine again')
                 failures = 0
@@ -208,8 +235,9 @@ class Agent:
                     continue  # there may be more waiting
                 log.debug('No labels')
             except Unauthorized as error:
-                log.error('%s: check AGENT_TOKEN (Administration » Label printers)', error)
-                wait = MAX_BACKOFF
+                wait = self.token_rejected()
+                log.error('%s: check AGENT_TOKEN (Administration » Label printers). Trying again in %d minutes, '
+                          'or restart the agent to try now', error, wait // 60)
             except requests.RequestException as error:
                 failures += 1
                 wait = min(MAX_BACKOFF, 2 ** min(failures, 6))

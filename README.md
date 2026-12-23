@@ -89,6 +89,8 @@ Variable|Default|
 `LOG_LEVEL`|`INFO`|`DEBUG` logs every poll and the printer's status messages; `WARNING` only problems
 `VERIFY_SSL`|`1`|`0` to skip checking Redmine's certificate
 
+When Redmine rejects the token, the agent waits longer before each new try (1, 2, 4, 8, then every 15 minutes), so it doesn't get the shop's address banned. After fixing the token, restart the agent to try at once. While the token is rejected, the file `/tmp/label-agent-token-rejected` exists in the container, for monitoring.
+
 How often it asks for labels, and how long labels are, are set in Redmine (the plugin's settings) and picked up within a poll.
 
 ## Publishing
