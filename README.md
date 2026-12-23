@@ -18,7 +18,7 @@ In Redmine, **Administration » Label printers » New label printer** shows the 
 ```yaml
 services:
   label-agent:
-    image: barrettefab/redmine-qbo-label-agent:latest
+    image: gitea.rickbarrette.org/wrenchinu-public/redmine-qbo-label-agent:latest
     restart: always
     # Host networking lets the agent find the printer on the local network (Bonjour/mDNS)
     network_mode: host
@@ -36,7 +36,7 @@ docker compose up -d
 docker compose logs -f
 ```
 
-The image is on Docker Hub ([barrettefab/redmine-qbo-label-agent](https://hub.docker.com/r/barrettefab/redmine-qbo-label-agent)), so nothing is built on the shop's computer. It runs on PCs and on Raspberry Pis (64-bit or 32-bit Raspberry Pi OS, e.g. a Pi 3). To pin a version instead of `latest`, use its tag, e.g. `barrettefab/redmine-qbo-label-agent:2026.12.0`.
+The image is in our public Gitea registry ([gitea.rickbarrette.org/wrenchinu-public/redmine-qbo-label-agent](https://gitea.rickbarrette.org/wrenchinu-public/-/packages/container/redmine-qbo-label-agent/latest); no login needed, and it was `barrettefab/redmine-qbo-label-agent` on Docker Hub until 2026-12-23), so nothing is built on the shop's computer. It runs on PCs and on Raspberry Pis (64-bit or 32-bit Raspberry Pi OS, e.g. a Pi 3). To pin a version instead of `latest`, use its tag, e.g. `gitea.rickbarrette.org/wrenchinu-public/redmine-qbo-label-agent:2026.12.0`.
 
 The log says which printer it found (`Found QL-820NWB at 192.168.0.100:9100`) and each label it prints.
 
@@ -51,7 +51,7 @@ The agent also prints on a Star TSP100III receipt printer (e.g. TSP143IIILAN, 80
 ```yaml
 services:
   receipt-agent:
-    image: barrettefab/redmine-qbo-label-agent:latest
+    image: gitea.rickbarrette.org/wrenchinu-public/redmine-qbo-label-agent:latest
     restart: always
     network_mode: host
     environment:
@@ -93,7 +93,7 @@ How often it asks for labels, and how long labels are, are set in Redmine (the p
 
 ## Publishing
 
-`./publish.sh` runs the tests, builds the image and pushes it to Docker Hub tagged with its version (`__version__` in `label_agent/__init__.py`) and `latest`. It only publishes a committed version whose tag is on HEAD: bump the version, commit, `git tag <version>`, push, then publish.
+`./publish.sh` runs the tests, builds the image and pushes it to our public Gitea registry (wrenchinu-public) tagged with its version (`__version__` in `label_agent/__init__.py`) and `latest`. It only publishes a committed version whose tag is on HEAD: bump the version, commit, `git tag <version>`, push, then publish.
 
 ## Development
 

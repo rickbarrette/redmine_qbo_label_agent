@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the print agent's image and pushes it to Docker Hub, tagged with its version and latest:
+# Builds the print agent's image and pushes it to our public Gitea registry (wrenchinu-public), tagged with its version and latest:
 #   ./publish.sh            (asks before pushing)
 #   ./publish.sh -y         (pushes without asking)
 #
@@ -13,7 +13,7 @@
 # run first, in a throwaway container, and a failure stops it.
 set -euo pipefail
 
-IMAGE="${IMAGE:-barrettefab/redmine-qbo-label-agent}"
+IMAGE="${IMAGE:-gitea.rickbarrette.org/wrenchinu-public/redmine-qbo-label-agent}"
 PLATFORMS="${PLATFORMS:-linux/amd64,linux/arm64,linux/arm/v7}"
 BUILDER=label-agent-multiarch
 cd "$(dirname "$0")"
@@ -47,7 +47,7 @@ for platform in ${PLATFORMS//,/ }; do
 done
 
 if [ "${1:-}" != "-y" ]; then
-  read -r -p "Build and push $IMAGE:$VERSION and :latest ($PLATFORMS) to Docker Hub? [y/N] " answer
+  read -r -p "Build and push $IMAGE:$VERSION and :latest ($PLATFORMS) to Gitea? [y/N] " answer
   [ "$answer" = "y" ] || { echo "Not pushed"; exit 0; }
 fi
 echo "Building $IMAGE:$VERSION ($PLATFORMS)..."
