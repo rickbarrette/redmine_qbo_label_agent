@@ -6,7 +6,7 @@ Settings (environment):
   REDMINE_URL     Redmine's address, e.g. https://redmine.example.com (required)
   AGENT_TOKEN     the printer's token from Administration » Label printers (required)
   PRINTER_TYPE    brother_ql (default) or star
-  PRINTER         the printer, e.g. tcp://192.168.0.100 (Brother: found on the network when not set; Star: required)
+  PRINTER         the printer, e.g. tcp://192.168.0.100 (found on the network when not set)
   PRINTER_MODEL   default QL-820NWB (Brother) or TSP143IIILAN (Star)
   LABEL           brother_ql label size, default 62 (62mm continuous)
   CUT             Star: full (default), partial or none
@@ -27,8 +27,9 @@ import requests
 from PIL import Image
 
 from . import __version__
+from .finder import PrinterFinder, search_brother, search_star
 from .label import HEIGHT, render
-from .printer import Printer, PrinterError, PrinterUnreachable, discover, parse_address
+from .printer import Printer, PrinterError, PrinterUnreachable, parse_address
 from .redmine import Redmine, Unauthorized
 from .star import CUTS, StarPrinter
 
@@ -36,7 +37,6 @@ log = logging.getLogger('label_agent')
 
 STATUS_EVERY = 60       # seconds between printer status checks (and reports to Redmine)
 PAPER_OUT_STATUS_EVERY = 10   # ... while it's out of paper, to see the new roll go in soon after
-DISCOVER_EVERY = 30     # seconds between network searches while the printer isn't found
 MAX_BACKOFF = 60        # seconds, when Redmine can't be reached
 REJECTED_WAIT = 60      # seconds after a rejected token, doubled each time (a server may ban an address that
 MAX_REJECTED_WAIT = 900 # keeps being refused, and the whole shop shares one). Restarting the agent tries at once
@@ -52,54 +52,42 @@ class Agent:
         self.model = env.get('PRINTER_MODEL') or ('TSP143IIILAN' if self.star else 'QL-820NWB')
         self.label = env.get('LABEL') or '62'
         self.cut = (env.get('CUT') or 'full').strip().lower()
-        self.fixed_printer = env.get('PRINTER') or None
+        self.fixed_address = parse_address(env['PRINTER']) if env.get('PRINTER') else None
         if self.star and self.cut not in CUTS:
             raise ValueError(f'CUT must be one of {", ".join(CUTS)}')
-        if self.star and not self.fixed_printer:
-            raise ValueError('Set PRINTER to the receipt printer\'s address, e.g. tcp://192.168.0.101')
         self.printer = None
-        self.found_model = None
+        self.finder = None if self.fixed_address else PrinterFinder(
+            search_star if self.star else search_brother, '' if self.star else self.model, self.printer_changed)
         self.printer_status = 'Not found on the network yet'
         # The roll: 'ok', 'low' (Star near-end sensor), 'out', or 'unknown' when the printer doesn't say
         self.paper = 'unknown'
         self.reported = None
         self.next_status_at = 0.0
-        self.next_discover_at = 0.0
         self.rejections = 0
         self.running = True
 
     # Printer
 
+    def printer_changed(self):
+        """The finder has another printer or address: check it, and tell Redmine, at the next poll"""
+        self.next_status_at = 0.0
+
     def find_printer(self, force=False):
         """The printer: the one set in PRINTER, or the one found on the network (searched again when forced)"""
-        if self.fixed_printer:
-            if not self.printer:
-                host, port = parse_address(self.fixed_printer)
-                self.printer = (StarPrinter(host, port, self.cut) if self.star
-                                else Printer(host, port, self.model, self.label))
-            return self.printer
-        if self.printer and not force:
-            return self.printer
-        if not force and time.monotonic() < self.next_discover_at:
-            return None
-
-        self.next_discover_at = time.monotonic() + DISCOVER_EVERY
-        log.info('Looking for a %s on the network...', self.model)
-        try:
-            found = discover(self.model)
-        except Exception as error:
-            log.warning('Network search failed: %s', error)
-            found = []
-        if not found:
-            log.warning('No Brother QL printer found on the network (set PRINTER to give its address)')
-            self.printer = None
-            self.printer_status = 'Not found on the network'
-            return None
-        name, host, port = found[0]
-        if not self.printer or self.printer.host != host:
-            log.info('Found %s at %s:%s', name, host, port)
-        self.printer = Printer(host, port, self.model, self.label)
-        self.found_model = name
+        if self.finder:
+            if force:
+                self.finder.look()
+            entry = self.finder.current
+            if not entry:
+                self.printer = None
+                self.printer_status = self.finder.problem()
+                return None
+            host, port = entry['host'], entry['port']
+        else:
+            host, port = self.fixed_address
+        if not self.printer or (self.printer.host, self.printer.port) != (host, port):
+            self.printer = (StarPrinter(host, port, self.cut) if self.star
+                            else Printer(host, port, self.model, self.label))
         return self.printer
 
     def check_printer(self):
@@ -112,19 +100,21 @@ class Agent:
         except PrinterUnreachable as error:
             log.warning('%s', error)
             self.printer_status = 'Not reachable'
-            if not self.fixed_printer:
-                self.find_printer(force=True)  # it may have a new address
+            if self.finder:
+                self.finder.wake.set()  # it may have a new address
         log.debug('Printer %s: %s', printer.address, self.printer_status)
 
     def agent_info(self):
         """What Redmine shows about this agent, sent when it changes and every minute"""
         printer = self.printer
+        entry = self.finder.current if self.finder else None
         return {
             'version': __version__,
-            'printer_model': self.found_model or self.model,
+            'printer_model': entry['name'] if entry and not self.star else self.model,
             'printer_address': printer.address if printer else '',
-            'printer_status': self.printer_status,
+            'printer_status': self.finder.problem() if self.finder and not entry else self.printer_status,
             'paper': self.paper,
+            **(self.finder.report() if self.finder else {'printer_fixed': True, 'printer': None, 'printers': []}),
         }
 
     # Print jobs
@@ -151,11 +141,11 @@ class Agent:
             copies = max(1, min(int(job.get('copies') or 1), 10))
             printer = self.find_printer() or self.find_printer(force=True)
             if not printer:
-                raise PrinterError('No label printer found on the network')
+                raise PrinterError(self.finder.problem())
             try:
                 outcome = printer.print([image] * copies)
             except PrinterUnreachable:
-                if self.fixed_printer:
+                if not self.finder:
                     raise
                 # Maybe it has a new address: search again and try once more
                 printer = self.find_printer(force=True)
@@ -211,6 +201,8 @@ class Agent:
     def run(self):
         self.token_accepted()  # a restart starts over
         log.info('Print agent %s for %s (%s)', __version__, self.redmine.url, self.model)
+        if self.finder:
+            self.finder.start()
         wait = 2.0
         failures = 0
         while self.running:
@@ -221,8 +213,15 @@ class Agent:
                 self.reported = None  # report every minute even without changes
 
             info = self.agent_info()
+            if self.finder and self.finder.starting():
+                # Said with every poll: Redmine keeps its jobs until the first searches are done
+                info['searching'] = True
+                self.reported = None
             try:
-                job, wait = self.redmine.poll(info if info != self.reported else None)
+                answer = self.redmine.poll(info if info != self.reported else None)
+                job, wait = answer['job'], answer['poll_seconds']
+                if self.finder:
+                    self.finder.redmine_says(answer)
                 self.reported = info
                 if self.rejections:
                     log.info('Redmine accepts the token again')
@@ -253,6 +252,8 @@ class Agent:
     def stop(self, *_):
         log.info('Stopping')
         self.running = False
+        if self.finder:
+            self.finder.stop()
 
 
 def main():

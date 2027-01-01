@@ -4,7 +4,7 @@ The print agent for [redmine_qbo_labels](https://github.com/rickbarrette/redmine
 
 Redmine never needs to reach the printer, or the shop's network: the agent only makes outgoing HTTPS requests, so there's nothing to open on the router, and labels print from anywhere Redmine can be reached.
 
-* **Finds the printer by itself** on the network (Bonjour/mDNS, which Brother printers announce), and again if its address changes. Or give it the address with `PRINTER`.
+* **Finds the printer by itself** on the network, and again if its address changes: Brother printers by their announcements (Bonjour/mDNS), Star receipt printers by their hardware address. When there are several, it asks: pick one in Redmine under **Administration » Label printers** (redmine_qbo_labels 2027.01.0), and labels wait until then. It never moves to another printer by itself. Or give it the address with `PRINTER`.
 * **Checks the printer** before each label and every minute (cover open, no labels, wrong roll), and tells Redmine, which shows it on the Label printers page and in the print dialog.
 * **Counts the paper** (2026.12.1): tells Redmine whether paper is in, low (Star printers with a near-end sensor) or out, checking every 10 seconds while it's out so the new roll is seen soon after it goes in, and how much paper each job used (a label's length plus the roll's feed margins; a receipt's length). Redmine counts the rolls from that (redmine_qbo_labels 2026.12.3: Administration » Label printers » Paper usage).
 * **Draws the label** the same way as the print dialog's preview: the lines stacked in the biggest bold letters that fit, on a label only as long as the text needs.
@@ -58,11 +58,10 @@ services:
       REDMINE_URL: https://redmine.example.com
       AGENT_TOKEN: qbl_paste-the-receipt-printers-token-here
       PRINTER_TYPE: star
-      PRINTER: tcp://192.168.0.101
       CUT: full
 ```
 
-It isn't looked for on the network: give its address in `PRINTER` (reserve one for it on the router). Before each picture it asks the printer for its status (cover open, out of paper, cutter error, head too hot), and after it, waits for the printer to say everything printed. The pictures are printed as they are (576 dots wide, in Star's raster mode) and cut off.
+Star printers don't announce themselves, so the agent finds them by their network card's address (MAC), which starts with Star's `00:11:62`: it sends an empty packet to each address of the local network (up to 254) and sees who answers. It only connects to Star printers. Before each picture it asks the printer for its status (cover open, out of paper, cutter error, head too hot), and after it, waits for the printer to say everything printed. The pictures are printed as they are (576 dots wide, in Star's raster mode) and cut off.
 
 One agent prints on one printer: with a label printer and a receipt printer, put both services in one Compose file.
 
@@ -82,8 +81,8 @@ Variable|Default|
 `REDMINE_URL`||Redmine's address (required)
 `AGENT_TOKEN`||The printer's token from **Administration » Label printers** (required)
 `PRINTER_TYPE`|`brother_ql`|`brother_ql` (label printer) or `star` (receipt printer)
-`PRINTER`|found on the network|The printer, e.g. `tcp://192.168.0.100` or `192.168.0.100:9100` (required for a Star)
-`PRINTER_MODEL`|`QL-820NWB` (Star: `TSP143IIILAN`)|The model, as [brother_ql](https://github.com/inventree/brother_ql) names it; also picks this model when the network has several printers
+`PRINTER`|found on the network|The printer, e.g. `tcp://192.168.0.100` or `192.168.0.100:9100`
+`PRINTER_MODEL`|`QL-820NWB` (Star: `TSP143IIILAN`)|The model, as [brother_ql](https://github.com/inventree/brother_ql) names it; also picks this model when the network has several printers and only one is this model
 `LABEL`|`62`|The roll, as brother_ql names it (`62`: 62mm continuous)
 `CUT`|`full`|Star: `full`, `partial` or `none` (feed only)
 `LOG_LEVEL`|`INFO`|`DEBUG` logs every poll and the printer's status messages; `WARNING` only problems

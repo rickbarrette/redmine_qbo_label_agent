@@ -1,8 +1,7 @@
-"""Finds the Brother QL printer on this network and sends it labels over raw TCP (port 9100)."""
+"""Sends labels to a Brother QL printer over raw TCP (port 9100)."""
 
 import logging
 import socket
-import threading
 import time
 
 from brother_ql.conversion import convert
@@ -15,8 +14,6 @@ from .label import HEIGHT
 log = logging.getLogger(__name__)
 
 PORT = 9100
-# What Brother printers announce over Bonjour/mDNS
-SERVICE_TYPES = ['_pdl-datastream._tcp.local.', '_printer._tcp.local.', '_ipp._tcp.local.']
 STATUS_REQUEST = b'\x00' * 200 + b'\x1b\x40' + b'\x1b\x69\x53'   # invalidate, initialize, status request
 STATUS_LENGTH = 32
 DPI = 300
@@ -41,49 +38,6 @@ def parse_address(address):
         address = address[6:]
     host, _, port = address.rstrip('/').partition(':')
     return host, int(port) if port else PORT
-
-
-def discover(model, timeout=5.0):
-    """Brother QL printers announcing themselves on this network: [(name, host, port)], the given model first"""
-    from zeroconf import ServiceBrowser, Zeroconf
-
-    found = {}
-    lock = threading.Lock()
-
-    class Listener:
-        def add_service(self, zc, type_, name):
-            info = zc.get_service_info(type_, name, timeout=2000)
-            if not info:
-                return
-            props = {k.decode(errors='ignore').lower(): (v or b'').decode(errors='ignore')
-                     for k, v in (info.properties or {}).items()}
-            label = props.get('ty') or props.get('product', '').strip('()') or name.split('.')[0]
-            if 'QL' not in (label + name).upper():
-                return
-            addresses = info.parsed_addresses()
-            if not addresses:
-                return
-            port = PORT if type_.startswith('_ipp') or type_.startswith('_printer') else (info.port or PORT)
-            with lock:
-                found.setdefault(addresses[0], (label.replace('Brother ', '').strip(), addresses[0], port))
-
-        def update_service(self, zc, type_, name):
-            pass
-
-        def remove_service(self, zc, type_, name):
-            pass
-
-    zc = Zeroconf()
-    try:
-        browsers = [ServiceBrowser(zc, service_type, Listener()) for service_type in SERVICE_TYPES]
-        time.sleep(timeout)
-        for browser in browsers:
-            browser.cancel()
-    finally:
-        zc.close()
-
-    model = (model or '').upper()
-    return sorted(found.values(), key=lambda printer: (model not in printer[0].upper(), printer[1]))
 
 
 def paper_state(status):

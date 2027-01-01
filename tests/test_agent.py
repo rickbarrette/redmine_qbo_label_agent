@@ -12,6 +12,7 @@ class FakeRedmine:
         self.jobs = list(jobs)
         self.results = {}
         self.polls = []
+        self.says = {}
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -25,7 +26,7 @@ class FakeRedmine:
                 if self.path == '/label_agent/poll':
                     outer.polls.append(body)
                     job = outer.jobs.pop(0) if outer.jobs else None
-                    return self.reply(200, {'job': job, 'poll_seconds': 0.2})
+                    return self.reply(200, {'job': job, 'poll_seconds': 0.2, **outer.says})
                 if self.path.startswith('/label_agent/jobs/'):
                     outer.results[int(self.path.split('/')[3])] = body
                     return self.reply(200, {'ok': True})
@@ -125,7 +126,7 @@ def test_recovers_when_the_token_is_accepted_again(tmp_path, monkeypatch):
         seen.append(marker.exists())
         if len(seen) <= 2:
             raise Unauthorized('Redmine rejected the agent token')
-        return None, 0.05
+        return {'job': None, 'poll_seconds': 0.05}
 
     monkeypatch.setattr(agent.redmine, 'poll', poll)
     run_agent(agent, lambda: len(seen) >= 4)

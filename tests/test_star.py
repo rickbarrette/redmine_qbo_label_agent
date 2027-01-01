@@ -239,9 +239,6 @@ def test_label_printers_refuse_receipt_pictures(fake_printer):
     assert '696 dots wide' in redmine.results[5]['error']
 
 
-def test_star_needs_an_address_and_a_known_cut():
-    with pytest.raises(ValueError, match='PRINTER'):
-        Agent({'REDMINE_URL': 'http://x', 'AGENT_TOKEN': 'qbl_test', 'PRINTER_TYPE': 'star'})
+def test_star_needs_a_known_cut():
     with pytest.raises(ValueError, match='CUT'):
-        Agent({'REDMINE_URL': 'http://x', 'AGENT_TOKEN': 'qbl_test', 'PRINTER_TYPE': 'star',
-               'PRINTER': 'tcp://127.0.0.1', 'CUT': 'sideways'})
+        Agent({'REDMINE_URL': 'http://x', 'AGENT_TOKEN': 'qbl_test', 'PRINTER_TYPE': 'star', 'CUT': 'sideways'})

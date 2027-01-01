@@ -34,9 +34,10 @@ class Redmine:
         return response.json()
 
     def poll(self, agent=None):
-        """The next label to print (or None) and how long to wait before asking again"""
+        """Redmine's answer: the next label to print ('job', or None), how long to wait before asking again
+        ('poll_seconds') and the printer to use ('printer', redmine_qbo_labels 2027.01.0 and later)"""
         data = self._post('/label_agent/poll', {'agent': agent} if agent else {})
-        return data.get('job'), float(data.get('poll_seconds') or 2)
+        return {**data, 'job': data.get('job'), 'poll_seconds': float(data.get('poll_seconds') or 2)}
 
     def report(self, job_id, printed, error=None, paper_mm=None, pieces=None):
         """A job's result, with the paper it used (mm) and the pieces it was cut into when it printed"""
